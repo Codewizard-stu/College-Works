@@ -12,10 +12,12 @@ class SimProcess:
         self.priority = priority
         self.start_time = None
         self.completion_time = None
+        self.waiting_time = 0
 
 
 def load_processes(filepath):
     processes = []
+    seen_pids = set()
 
     with Path(filepath).open("r", encoding="utf-8") as workload_file:
         for line_number, line in enumerate(workload_file, start=1):
@@ -41,8 +43,15 @@ def load_processes(filepath):
 
             if arrival_time < 0:
                 raise ValueError(f"Negative arrival time on line {line_number}")
-            if burst_time < 0:
-                raise ValueError(f"Negative burst time on line {line_number}")
+            if burst_time <= 0:
+                raise ValueError(
+                    f"Burst time must be positive on line {line_number}"
+                )
+            if fields[0] in seen_pids:
+                raise ValueError(
+                    f"Duplicate PID '{fields[0]}' on line {line_number}"
+                )
+            seen_pids.add(fields[0])
 
             processes.append(
                 SimProcess(fields[0], arrival_time, burst_time, priority)
@@ -72,10 +81,6 @@ def FCFS(processes, quantum=None):
     timeline = []
 
     for process in ordered:
-        process.remaining_time = process.burst_time
-        process.start_time = None
-        process.completion_time = None
-
         if current_time < process.arrival_time:
             current_time = process.arrival_time
 
@@ -86,31 +91,35 @@ def FCFS(processes, quantum=None):
         )
         current_time = process.completion_time
         process.remaining_time = 0
-        print("PID   Arrival  Burst  Start  Completion  Waiting  Turnaround")
-        while timeline:
-            pid, start, completion = timeline.pop(0)
-            turnaround = completion - process.arrival_time
-            waiting = turnaround - process.burst_time
-            print(
-                f"{pid:<5} {process.arrival_time:<8} {process.burst_time:<6} "
-                f"{start:<6} {completion:<11} "
-                f"{waiting:<8} {turnaround}"
-            )
-        print("\nAverage Waiting Time:", sum(completion - process.arrival_time - process.burst_time for pid, start, completion in timeline) / len(timeline))
-        print("Average Turnaround Time:", sum(completion - process.arrival_time for pid, start, completion in timeline) / len(timeline))
+        return timeline
 
 def SJF(processes, quantum=None):
-    ordered = sorted(processes, key=lambda process: (process.arrival_time, process.burst_time))
+    ordered = sorted(
+        processes,
+        key=lambda process: (process.arrival_time, process.burst_time, str(process.pid)),
+    )
     current_time = 0
     timeline = []
+    ready = []
+    arrival_index = 0
 
-    for process in ordered:
-        process.remaining_time = process.burst_time
-        process.start_time = None
-        process.completion_time = None
+    while arrival_index < len(ordered) or ready:
+        while (
+            arrival_index < len(ordered)
+            and ordered[arrival_index].arrival_time <= current_time
+        ):
+            ready.append(ordered[arrival_index])
+            arrival_index += 1
 
-        if current_time < process.arrival_time:
-            current_time = process.arrival_time
+        if not ready:
+            current_time = ordered[arrival_index].arrival_time
+            continue
+
+        process = min(
+            ready,
+            key=lambda item: (item.burst_time, item.arrival_time, str(item.pid)),
+        )
+        ready.remove(process)
 
         process.start_time = current_time
         process.completion_time = current_time + process.remaining_time
@@ -120,9 +129,14 @@ def SJF(processes, quantum=None):
         current_time = process.completion_time
         process.remaining_time = 0
 
+    print_process_metrics(
+        sorted(processes, key=lambda process: (process.arrival_time, str(process.pid)))
+    )
     return timeline
 
 def RR(processes, quantum):
+    if not isinstance(quantum, int) or quantum <= 0:
+        raise ValueError("quantum must be a positive integer")
     ordered = sorted(processes, key=lambda process: process.arrival_time)
     current_time = 0
     timeline = []
@@ -155,13 +169,15 @@ def RR(processes, quantum):
         else:
             queue.append(process)
 
+    print_process_metrics(sorted(processes, key=lambda process: str(process.pid)))
     return timeline
 
 def priority_scheduling(processes, quantum=None):
-    if quantum is not None:
-         time_slice = quantum
-    else:
-        time_slice = 1
+    if quantum is not None and (
+        not isinstance(quantum, int) or quantum <= 0
+    ):
+        raise ValueError("quantum must be a positive integer")
+    time_slice = quantum if quantum is not None else 1
 
     ordered = sorted(
         processes,
@@ -171,13 +187,6 @@ def priority_scheduling(processes, quantum=None):
     timeline = []
     ready = []
     arrival_index = 0
-
-    for process in ordered:
-        process.remaining_time = process.burst_time
-        process.start_time = None
-        process.completion_time = None
-        process.waiting_time = 0
-
     while arrival_index < len(ordered) or ready:
         while (
             arrival_index < len(ordered)
@@ -219,42 +228,10 @@ def priority_scheduling(processes, quantum=None):
         else:
             process.waiting_time = 0
             ready.append(process)
-        print("PID   Arrival  Burst  Start  Completion  Waiting  Turnaround")
-        while timeline:
-            pid, start, completion = timeline.pop(0)
-            turnaround = completion - process.arrival_time
-            waiting = turnaround - process.burst_time
-            print(
-                f"{pid:<5} {process.arrival_time:<8} {process.burst_time:<6} "
-                f"{start:<6} {completion:<11} "
-                f"{waiting:<8} {turnaround}"
-            )
-def print_process_metrics(processes):
-    print("PID   Arrival  Burst  Start  Completion  Waiting  Turnaround")
+    
+    print_process_metrics(sorted(processes, key=lambda process: str(process.pid)))
+    return timeline
 
-    total_waiting = 0
-    total_turnaround = 0
-
-    for process in processes:
-        turnaround = process.completion_time - process.arrival_time
-        waiting = turnaround - process.burst_time
-        total_waiting += waiting
-        total_turnaround += turnaround
-        print(
-            f"{process.pid:<5} {process.arrival_time:<8} {process.burst_time:<6} "
-            f"{process.start_time:<6} {process.completion_time:<11} "
-            f"{waiting:<8} {turnaround}"
-        )
-
-    if processes:
-        average_waiting = total_waiting / len(processes)
-        average_turnaround = total_turnaround / len(processes)
-    else:
-        average_waiting = 0
-        average_turnaround = 0
-
-    print(f"\nAverage Waiting Time:    {average_waiting:.2f}")
-    print(f"Average Turnaround Time: {average_turnaround:.2f}")
 
 
 def MLFQ(processes, quantum=None):
@@ -266,20 +243,17 @@ def MLFQ(processes, quantum=None):
         q0_quantum = 4
 
     q1_quantum = q0_quantum * 2
-    queues = [deque(), deque(), deque()]
-    ordered = sorted(processes, key=lambda process: (process.arrival_time, str(process.pid)))
+    ordered = sorted(
+        processes,
+        key=lambda process: (process.arrival_time, str(process.pid)),
+    )
     arrival_index = 0
     current_time = 0
     timeline = []
 
-    for process in ordered:
-        process.remaining_time = process.burst_time
-        process.start_time = None
-        process.completion_time = None
-
     print("Time   PID   Queue   Action")
 
-    while arrival_index < len(ordered) or any(queues):
+    while arrival_index < len(ordered):
         while (
             arrival_index < len(ordered)
             and ordered[arrival_index].arrival_time <= current_time
@@ -306,7 +280,7 @@ def MLFQ(processes, quantum=None):
         elif queue_index == 1:
             run_time = min(q1_quantum, process.remaining_time)
         else:
-            run_time = process.remaining_time
+            run_time = min(q1_quantum, process.remaining_time)
 
         process.remaining_time -= run_time
         end_time = current_time + run_time
